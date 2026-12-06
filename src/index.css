@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/outfit/files/outfit-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/outfit/files/outfit-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/outfit/files/outfit-latin-600-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fraunces Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../node_modules/@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+  --bg: #efeae1;
+  --bg-elev: #fbf8f3;
+  --ink: #1e1a16;
+  --ink-soft: #5c564c;
+  --line: #e3dbcf;
+  --protein: #0c6b5c;
+  --protein-soft: #d7efe8;
+  --sat: #8a4f0d;
+  --sat-soft: #f8ead7;
+  --over: #9f1d3a;
+  --over-soft: #fde4ea;
+  --nav: rgba(239, 234, 225, 0.92);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #100f0d;
+    --bg-elev: #1c1a17;
+    --ink: #f6f1e8;
+    --ink-soft: #b7aea2;
+    --line: #322e28;
+    --protein: #8ee4d2;
+    --protein-soft: #14332e;
+    --sat: #f0c48a;
+    --sat-soft: #332616;
+    --over: #ff9aab;
+    --over-soft: #3f1a23;
+    --nav: rgba(16, 15, 13, 0.92);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-elev: var(--bg-elev);
+  --color-ink: var(--ink);
+  --color-muted: var(--ink-soft);
+  --color-line: var(--line);
+  --color-protein: var(--protein);
+  --color-protein-soft: var(--protein-soft);
+  --color-sat: var(--sat);
+  --color-sat-soft: var(--sat-soft);
+  --color-over: var(--over);
+  --color-over-soft: var(--over-soft);
+  --color-nav: var(--nav);
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces Variable", Georgia, "Times New Roman", serif;
+}
+
+@layer base {
+  html {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-size: 16px;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (min-width: 520px) {
+    body {
+      background: color-mix(in srgb, var(--ink) 7%, var(--bg));
+    }
+  }
+}
+
+@layer components {
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .pb-nav {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 6.5rem);
+  }
+}

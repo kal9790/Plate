@@ -1,0 +1,22 @@
+# An installed copy checks these URLs for a new version.
+# Do not cache the app shell for long, or that check will keep the old version.
+
+/sw.js
+  Cache-Control: no-cache
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache
+
+/*.wasm
+  Content-Type: application/wasm
+
+/assets/*.wasm
+  Content-Type: application/wasm
+  Cache-Control: public, max-age=31536000, immutable

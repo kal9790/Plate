@@ -1,4 +1,6 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { DayRollover } from './components/DayRollover'
+import { useLiveToday } from './hooks/useLiveToday'
 import { Shell } from './components/Shell'
 import { StoreProvider } from './context/store'
 import { ActivityImportPage } from './pages/ActivityImportPage'
@@ -16,12 +18,13 @@ import { TemplatesPage } from './pages/TemplatesPage'
 import { TodayPage } from './pages/TodayPage'
 import { WorkoutDayPage } from './pages/WorkoutDayPage'
 
-export default function App() {
+function PlateRoutes() {
+  const today = useLiveToday()
   return (
-    <StoreProvider>
-      <HashRouter>
-        <Shell>
-          <Routes>
+    <>
+      <DayRollover today={today} />
+      <Shell>
+        <Routes>
             <Route path="/" element={<TodayPage />} />
             <Route path="/day/:date" element={<TodayPage />} />
             <Route path="/breakdown/:date/:nutrient" element={<BreakdownPage />} />
@@ -40,8 +43,17 @@ export default function App() {
             <Route path="/workouts/exercise/:name" element={<ExerciseHistoryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Shell>
+        </Routes>
+      </Shell>
+    </>
+  )
+}
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <HashRouter>
+        <PlateRoutes />
       </HashRouter>
     </StoreProvider>
   )

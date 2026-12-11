@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { PageHeader } from '../components/PageHeader'
+import { RestTimerCard, type RestTimerHandle } from '../components/RestTimerCard'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { useStore } from '../context/store'
@@ -17,9 +18,14 @@ import {
   blankExercise,
   blankSet,
   buildSession,
+  copySessionOntoDate,
+  deloadSuggestion,
+  exerciseHistory,
   findPreviousExercise,
   lastSetLabel,
+  latestCopyableSession,
   progressionHint,
+  recordMarks,
   repTargetLabel,
 } from '../lib/strength'
 import type { LiftExercise, LiftGear, LiftSession, LiftSet, LiftTemplate } from '../lib/types'
@@ -41,6 +47,7 @@ export function WorkoutDayPage() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const restTimer = useRef<RestTimerHandle>(null)
 
   useEffect(() => {
     document.title = 'Workout · Plate'
@@ -78,6 +85,17 @@ export function WorkoutDayPage() {
     setPicking(false)
   }
 
+  async function copyLast() {
+    const source = latestCopyableSession(history, date)
+    if (!source) return
+    const session = copySessionOntoDate(source, date)
+    await putStrengthSession(session)
+    setHistory((current) => [...current, session])
+    setSessions((current) => [...current, session])
+    setActiveId(session.id)
+    setPicking(false)
+  }
+
   function save(next: LiftSession) {
     const stamped = { ...next, updatedAt: Date.now() }
     setSessions((current) => current.map((session) => (session.id === stamped.id ? stamped : session)))
@@ -103,8 +121,18 @@ export function WorkoutDayPage() {
         </Link>
       </div>
       {!loaded ? <p className="px-4 py-6 text-sm text-muted">Loading workouts…</p> : null}
+      {loaded && !picking && active ? (
+        <div className="mt-4 px-4">
+          <RestTimerCard ref={restTimer} />
+        </div>
+      ) : null}
       {loaded && picking ? (
-        <TemplatePicker templates={templates} onStart={(template) => void start(template)} />
+        <TemplatePicker
+          templates={templates}
+          canCopy={latestCopyableSession(history, date) != null}
+          onStart={(template) => void start(template)}
+          onCopyLast={() => void copyLast()}
+        />
       ) : null}
       {loaded && !picking && sessions.length > 1 ? (
         <div className="mt-3 flex gap-2 overflow-x-auto px-4">
@@ -130,6 +158,7 @@ export function WorkoutDayPage() {
           onChange={save}
           onDelete={() => void remove(active)}
           onAddAnother={() => setPicking(true)}
+          onSetDone={() => restTimer.current?.begin()}
         />
       ) : null}
     </div>
@@ -138,14 +167,23 @@ export function WorkoutDayPage() {
 
 function TemplatePicker({
   templates,
+  canCopy,
   onStart,
+  onCopyLast,
 }: {
   templates: LiftTemplate[]
+  canCopy: boolean
   onStart: (template: LiftTemplate | null) => void
+  onCopyLast: () => void
 }) {
   return (
     <div className="mt-4 grid gap-3 px-4">
       {templates.length === 0 ? <p className="text-sm text-muted">No templates yet. Edit templates to add one.</p> : null}
+      {canCopy ? (
+        <Button variant="secondary" className="w-full" onClick={onCopyLast}>
+          Copy last session
+        </Button>
+      ) : null}
       {templates.map((template) => (
         <button
           key={template.id}
@@ -170,12 +208,14 @@ function SessionEditor({
   onChange,
   onDelete,
   onAddAnother,
+  onSetDone,
 }: {
   session: LiftSession
   history: LiftSession[]
   onChange: (session: LiftSession) => void
   onDelete: () => void
   onAddAnother: () => void
+  onSetDone: () => void
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -204,6 +244,8 @@ function SessionEditor({
       <ul className="mt-4 grid gap-4">
         {session.exercises.map((exercise) => {
           const previous = findPreviousExercise(history, exercise.name, { date: session.date, id: session.id })
+          const marks = recordMarks(history, exercise.name, exercise.sets, session.id)
+          const stall = deloadSuggestion(exerciseHistory(history.filter((item) => item.id !== session.id), exercise.name))
           return (
             <li key={exercise.id} className="rounded-3xl border border-line bg-elev p-3">
               <div className="flex items-start justify-between gap-3">
@@ -215,6 +257,17 @@ function SessionEditor({
                   {previous ? <p className="text-sm text-muted">{lastSetLabel(previous.sets)}</p> : null}
                   {previous && progressionHint(exercise, previous.sets) ? (
                     <p className="text-sm font-semibold text-protein">{progressionHint(exercise, previous.sets)}</p>
+                  ) : null}
+                  {marks.weight || marks.e1rm ? (
+                    <p className="mt-1 flex flex-wrap gap-1">
+                      {marks.weight ? <span className="rounded-full bg-protein-soft px-2 py-0.5 text-xs font-semibold text-protein">PR weight</span> : null}
+                      {marks.e1rm ? <span className="rounded-full bg-protein-soft px-2 py-0.5 text-xs font-semibold text-protein">PR e1RM</span> : null}
+                    </p>
+                  ) : null}
+                  {stall ? (
+                    <p className="mt-1 text-sm font-semibold text-sat">
+                      No new best in {stall.sessions} sessions. Try about {stall.toLb % 1 === 0 ? stall.toLb : stall.toLb.toFixed(1)} lb.
+                    </p>
                   ) : null}
                 </div>
                 <button
@@ -231,7 +284,10 @@ function SessionEditor({
                     key={set.id}
                     index={index}
                     set={set}
-                    onChange={(next) => patchExercise(exercise.id, { ...exercise, sets: exercise.sets.map((item) => (item.id === set.id ? next : item)) })}
+                    onChange={(next) => {
+                      if (!set.done && next.done) onSetDone()
+                      patchExercise(exercise.id, { ...exercise, sets: exercise.sets.map((item) => (item.id === set.id ? next : item)) })
+                    }}
                     onRemove={() => patchExercise(exercise.id, { ...exercise, sets: exercise.sets.filter((item) => item.id !== set.id) })}
                   />
                 ))}

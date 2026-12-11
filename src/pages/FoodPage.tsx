@@ -16,8 +16,9 @@ import type { LogUnit, Meal, Nutrients } from '../lib/types'
 export function FoodPage() {
   const params = useParams()
   const navigate = useNavigate()
-  const { foods, logFood, persistFood, showToast, removeEntry, restoreFood } = useStore()
-  const food = foods.find((item) => item.id === params.id)
+  const { foods, stagedFood, logFood, persistFood, showToast, removeEntry, removeFood, restoreFood } = useStore()
+  const stored = foods.find((item) => item.id === params.id)
+  const food = stored ?? (stagedFood?.id === params.id ? stagedFood : undefined)
   const date = isISODate(params.date) ? params.date : null
   const meal: Meal | null = isMeal(params.meal) ? params.meal : null
   const initial = food ? defaultLogAmount(food) : null
@@ -65,11 +66,12 @@ export function FoodPage() {
     if (!food || !date || !preview || quantity <= 0) return
     setSaving(true)
     try {
+      const alreadySaved = Boolean(stored)
       const { entry, previous } = await logFood(food, { date, meal: chosenMeal, quantity, unit })
       showToast({
         message: `Added ${food.name} to ${mealLabel(chosenMeal)}`,
         undo: () => {
-          void removeEntry(entry.id).then(() => restoreFood(previous))
+          void removeEntry(entry.id).then(() => (alreadySaved ? restoreFood(previous) : removeFood(food.id)))
         },
       })
       navigate(dayPath(date))

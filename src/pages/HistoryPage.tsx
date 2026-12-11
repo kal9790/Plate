@@ -3,19 +3,26 @@ import { ColumnChart } from '../components/ColumnChart'
 import { useStore } from '../context/store'
 import { useHistory } from '../hooks/useDay'
 import { kgToLb, weightTrend } from '../lib/activity'
-import { getActivitiesBetween } from '../lib/db'
-import { addDays, formatShortDate, todayISO } from '../lib/dates'
+import { getActivitiesBetween, getEntriesBetween, getStrengthSessionsBetween } from '../lib/db'
+import { addDays, dateRange, formatShortDate, todayISO } from '../lib/dates'
 import { formatGrams, formatKcal, formatNumber } from '../lib/format'
+import { goalStreak, summarizeWindow, weeklyAverages } from '../lib/history'
 import { round1 } from '../lib/nutrients'
+import { buildTimeline, type TimelineRow } from '../lib/timeline'
 import { cn } from '../lib/utils'
 import type { DayActivity } from '../lib/types'
 
+const RANGES = [7, 30, 90] as const
+type Range = (typeof RANGES)[number]
+
 export function HistoryPage() {
   const { settings } = useStore()
-  const [days, setDays] = useState<7 | 30>(7)
+  const [days, setDays] = useState<Range>(7)
   const today = todayISO()
   const summary = useHistory(days, today)
   const [activity, setActivity] = useState<DayActivity[]>([])
+  const [timeline, setTimeline] = useState<TimelineRow[]>([])
+  const [streak, setStreak] = useState<number | null>(null)
 
   useEffect(() => {
     document.title = 'History · Plate'
@@ -23,29 +30,55 @@ export function HistoryPage() {
 
   useEffect(() => {
     let cancelled = false
-    getActivitiesBetween(addDays(today, -89), today)
-      .then((rows) => {
-        if (!cancelled) setActivity(rows)
+    const start = addDays(today, -(days - 1))
+    Promise.all([getActivitiesBetween(start, today), getStrengthSessionsBetween(start, today)])
+      .then(([rows, sessions]) => {
+        if (cancelled) return
+        setActivity(rows)
+        setTimeline(buildTimeline(dateRange(today, days), rows, sessions))
       })
       .catch(() => {
-        if (!cancelled) setActivity([])
+        if (!cancelled) {
+          setActivity([])
+          setTimeline([])
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [today])
+  }, [today, days])
+
+  useEffect(() => {
+    let cancelled = false
+    const dates = dateRange(today, 400)
+    const start = dates[0]
+    const end = dates.at(-1)
+    if (!start || !end) return
+    getEntriesBetween(start, end)
+      .then((entries) => {
+        if (!cancelled) setStreak(goalStreak(summarizeWindow(dates, entries, settings).points, settings, today))
+      })
+      .catch(() => {
+        if (!cancelled) setStreak(0)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [today, settings])
 
   const weights = activity
     .filter((item): item is DayActivity & { weightKg: number } => item.weightKg != null)
     .map((item) => ({ date: item.date, weightKg: item.weightKg }))
   const trend = weightTrend(weights)
+  const weeks = summary ? weeklyAverages(summary.points) : []
+  const dense = days > 7
 
   return (
     <div className="px-4">
       <p className="text-xs font-semibold tracking-[0.16em] text-muted uppercase">Plate</p>
       <h1 className="font-display text-4xl leading-none tracking-tight">History</h1>
-      <div className="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-line/70 p-1">
-        {([7, 30] as const).map((option) => (
+      <div className="mt-4 grid grid-cols-3 gap-1 rounded-2xl bg-line/70 p-1">
+        {RANGES.map((option) => (
           <button
             key={option}
             type="button"
@@ -57,8 +90,23 @@ export function HistoryPage() {
           </button>
         ))}
       </div>
+
+      <section className="mt-5 rounded-3xl border border-line bg-elev px-4 py-4">
+        <div className="flex items-end justify-between gap-3">
+          <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Streak</h2>
+          <p className="font-display text-3xl leading-none">
+            {streak ?? '—'}
+            <span className="ml-1 font-sans text-sm text-muted">{streak === 1 ? 'day' : 'days'}</span>
+          </p>
+        </div>
+        <p className="mt-2 text-sm text-muted">
+          Consecutive days at {formatGrams(settings.proteinMin)}g protein or more, without going over {formatGrams(settings.satFatLimit)}g saturated fat.
+          Today still counts once it clears both.
+        </p>
+      </section>
+
       {trend ? (
-        <section className="mt-5 rounded-3xl border border-line bg-elev px-4 py-4">
+        <section className="mt-4 rounded-3xl border border-line bg-elev px-4 py-4">
           <div className="flex items-end justify-between gap-3">
             <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Weight</h2>
             <p className="font-display text-3xl leading-none">
@@ -79,11 +127,12 @@ export function HistoryPage() {
                 .map((point) => ({ date: point.date, value: kgToLb(point.weightKg) }))}
               tone="ink"
               unitLabel="lb"
-              dense={weights.filter((point) => point.date >= addDays(today, -(days - 1))).length > 10}
+              dense={dense}
             />
           </div>
         </section>
       ) : null}
+
       {!summary || summary.loggedDays === 0 ? (
         <p className="mt-6 text-sm text-muted">Log a few days and the charts will fill in. Days with nothing logged count as zero.</p>
       ) : (
@@ -100,7 +149,7 @@ export function HistoryPage() {
               target={settings.proteinMin}
               tone="protein"
               unitLabel="g protein"
-              dense={days === 30}
+              dense={dense}
             />
           </ChartCard>
           <ChartCard
@@ -119,7 +168,7 @@ export function HistoryPage() {
               target={settings.satFatLimit}
               tone="sat"
               unitLabel="g saturated fat"
-              dense={days === 30}
+              dense={dense}
             />
           </ChartCard>
           <ChartCard
@@ -134,12 +183,90 @@ export function HistoryPage() {
               target={settings.calorieTarget}
               tone="ink"
               unitLabel="kcal"
-              dense={days === 30}
+              dense={dense}
             />
           </ChartCard>
+          <ChartCard
+            title="Carbs"
+            average={formatGrams(summary.carbsAvg)}
+            unit="g"
+            detail={settings.carbTarget == null ? 'No carb target' : `Target ${formatGrams(settings.carbTarget)}g`}
+            logged={summary.loggedDays === days ? null : `On days you logged: ${formatGrams(summary.carbsLoggedAvg)}g`}
+          >
+            <ColumnChart
+              points={summary.points.map((point) => ({ date: point.date, value: point.carbs }))}
+              target={settings.carbTarget}
+              tone="ink"
+              unitLabel="g carbs"
+              dense={dense}
+            />
+          </ChartCard>
+          <ChartCard
+            title="Fiber"
+            average={formatGrams(summary.fiberAvg)}
+            unit="g"
+            detail={settings.fiberTarget == null ? 'No fiber target' : `Floor ${formatGrams(settings.fiberTarget)}g`}
+            logged={summary.loggedDays === days ? null : `On days you logged: ${formatGrams(summary.fiberLoggedAvg)}g`}
+          >
+            <ColumnChart
+              points={summary.points.map((point) => ({ date: point.date, value: point.fiber }))}
+              target={settings.fiberTarget}
+              tone="protein"
+              unitLabel="g fiber"
+              dense={dense}
+            />
+          </ChartCard>
+          <section className="rounded-3xl border border-line bg-elev px-4 py-4">
+            <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Weekly averages</h2>
+            <p className="mt-1 text-sm text-muted">Each week starts Monday. Empty days in the window count as zero, same as the charts.</p>
+            <div className="mt-3">
+              <ColumnChart
+                points={weeks.map((week) => ({ date: week.start, value: week.protein }))}
+                target={settings.proteinMin}
+                tone="protein"
+                unitLabel="g protein"
+                axis="ends"
+                dense={weeks.length > 8}
+              />
+            </div>
+            <ul className="mt-3 grid gap-2">
+              {weeks.map((week) => (
+                <li key={week.start} className="text-sm">
+                  <span className="font-semibold">
+                    {formatShortDate(week.start)}–{formatShortDate(week.end)}
+                  </span>
+                  <span className="mt-0.5 block text-muted">
+                    {formatGrams(week.protein)}g protein · {formatGrams(week.saturatedFat)}g sat · {formatKcal(week.calories)} kcal · {formatGrams(week.carbs)}g carbs · {formatGrams(week.fiber)}g fiber
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
           <p className="text-xs text-muted">Averages include days you did not log. The dashed line is the target. Tap a bar to open that day.</p>
         </div>
       )}
+
+      <section className="mt-5 rounded-3xl border border-line bg-elev px-4 py-4">
+        <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Timeline</h2>
+        <p className="mt-1 text-sm text-muted">Body weight and workouts from this window, on the same days.</p>
+        {timeline.length === 0 ? (
+          <p className="mt-3 text-sm text-muted">No weigh-ins or workouts in this range yet.</p>
+        ) : (
+          <ul className="mt-3 grid gap-3">
+            {timeline.map((row) => (
+              <li key={row.date}>
+                <p className="font-semibold">{formatShortDate(row.date)}</p>
+                {row.weightLb != null ? <p className="text-sm">{formatNumber(row.weightLb, 1)} lb</p> : null}
+                {row.labels.map((label, index) => (
+                  <p key={`${label}-${index}`} className="text-sm text-muted">
+                    {label}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   )
 }

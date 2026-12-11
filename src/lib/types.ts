@@ -142,9 +142,36 @@ export type LiftSession = {
   updatedAt: number
 }
 
+export type MealComboItem = {
+  foodId: string
+  name: string
+  quantity: number
+  unit: LogUnit
+}
+
+export type MealCombo = {
+  id: string
+  name: string
+  meal: Meal | null
+  items: MealComboItem[]
+  createdAt: number
+  updatedAt: number
+}
+
+export type PlateMeta = {
+  id: 'app'
+  lastBackupAt: number | null
+}
+
+export type SafetySnapshot = {
+  id: 'pre-import'
+  savedAt: number
+  backup: BackupFile
+}
+
 export type BackupFile = {
   app: 'plate'
-  version: 1 | 2
+  version: 1 | 2 | 3
   exportedAt: string
   foods: Food[]
   entries: LogEntry[]
@@ -153,4 +180,6 @@ export type BackupFile = {
   activity?: DayActivity[]
   strengthTemplates?: LiftTemplate[]
   strengthSessions?: LiftSession[]
+  /** Absent on backups exported before combos existed. Import keeps the phone's combos in that case. */
+  mealCombos?: MealCombo[]
 }

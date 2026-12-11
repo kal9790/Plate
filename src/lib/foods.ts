@@ -1,4 +1,5 @@
 import { newId } from './ids'
+import { isQuickFoodId } from './quickAdd'
 import { canLogAsServing, canLogInGrams, nutrientsForQuantity } from './nutrients'
 import { barcodeVariants } from './barcode'
 import type { Food, LogEntry, LogUnit, Meal, Nutrients } from './types'
@@ -45,6 +46,13 @@ export function findSavedMatch(foods: Food[], draft: Food): Food | undefined {
   return undefined
 }
 
+/** Saved foods open in place. A search hit that is not saved yet is only staged until it is logged or favorited. */
+export function foodOpenPlan(foods: Food[], draft: Food): { food: Food; saved: boolean } {
+  const existing = findSavedMatch(foods, draft) ?? foods.find((food) => food.id === draft.id)
+  if (existing) return { food: existing, saved: true }
+  return { food: draft, saved: false }
+}
+
 export function defaultLogAmount(food: Food): { quantity: number; unit: LogUnit } | null {
   if (food.lastUnit && food.lastQuantity && food.lastQuantity > 0) {
     if (nutrientsForQuantity(food, food.lastQuantity, food.lastUnit)) {
@@ -82,6 +90,18 @@ export function buildEntry(
     createdAt: now,
     updatedAt: now,
   }
+}
+
+export function foodsWithRememberedPortions(foods: Food[], entries: LogEntry[], now = Date.now()): Food[] {
+  const next = new Map(foods.map((food) => [food.id, food]))
+  const ordered = [...entries].sort((a, b) => a.createdAt - b.createdAt)
+  for (const entry of ordered) {
+    if (!entry.foodId || isQuickFoodId(entry.foodId)) continue
+    const food = next.get(entry.foodId)
+    if (!food) continue
+    next.set(food.id, touchFood(food, entry.quantity, entry.unit, now))
+  }
+  return [...next.values()]
 }
 
 export function touchFood(food: Food, quantity: number, unit: LogUnit, now = Date.now()): Food {

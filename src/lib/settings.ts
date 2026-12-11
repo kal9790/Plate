@@ -4,11 +4,6 @@ import type { Settings } from './types'
 /** USDA's published shared demo key. A personal key belongs in Settings or VITE_USDA_API_KEY. */
 export const USDA_DEMO_KEY = 'DEMO_KEY'
 
-function configuredUsdaKey(): string {
-  const fromEnv = import.meta.env.VITE_USDA_API_KEY
-  return typeof fromEnv === 'string' ? fromEnv.trim() : ''
-}
-
 /** Example targets for a fresh install. Change them in Settings. */
 export const DEFAULT_SETTINGS: Settings = {
   id: 'app',
@@ -25,13 +20,20 @@ export const DEFAULT_SETTINGS: Settings = {
   lowSugarWeekdays: false,
   weekdaySugarLimit: null,
   addActiveCalories: false,
-  usdaApiKey: configuredUsdaKey(),
+  usdaApiKey: '',
   updatedAt: 0,
 }
 
-export function usdaKey(settings: Settings): string {
+export function readUsdaEnvKey(): string {
+  const value = import.meta.env.VITE_USDA_API_KEY
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** On-phone Settings win. A build-time env key is next. The shared demo key is last. */
+export function usdaKey(settings: Settings, envKey = readUsdaEnvKey()): string {
   const trimmed = settings.usdaApiKey.trim()
-  return trimmed || USDA_DEMO_KEY
+  if (trimmed) return trimmed
+  return envKey.trim() || USDA_DEMO_KEY
 }
 
 export function sugarLimitForDate(settings: Settings, date: string): { grams: number | null; weekday: boolean } {

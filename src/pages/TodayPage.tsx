@@ -1,13 +1,34 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { BackupStatusLine } from '../components/BackupStatusLine'
+import { ComboList, QuickAddForm } from '../components/LogShortcuts'
 import { Meter } from '../components/Meter'
+import { Input } from '../components/ui/input'
 import { useStore } from '../context/store'
 import { useDay } from '../hooks/useDay'
 import { effectiveCalorieTarget, parseActivityPayload } from '../lib/activity'
-import { getStrengthSessionsByDate, putActivity, putDay } from '../lib/db'
+import { serializeBackup } from '../lib/backup'
+import { comboEntries, comboFromEntries } from '../lib/combos'
+import {
+  deleteEntries,
+  deleteMealCombo,
+  exportData,
+  getMealCombos,
+  getStrengthSessionsByDate,
+  putActivity,
+  putDay,
+  putEntries,
+  putEntry,
+  putMealCombo,
+  rememberPortions,
+} from '../lib/db'
 import { addDays, dayTitle, formatFullDate, isISODate, todayISO } from '../lib/dates'
+import { backupFilename, deliverBackupFile } from '../lib/shareBackup'
+import { buildQuickEntry } from '../lib/quickAdd'
+import { mealLabel, suggestMeal } from '../lib/meals'
 import { entryAmountLabel, formatGrams, formatKcal, formatMg, formatNumber } from '../lib/format'
 import { MEALS } from '../lib/meals'
+import type { DayActivity, LiftSession, Meal, MealCombo } from '../lib/types'
 import {
   ceilingStatus,
   floorStatus,
@@ -20,13 +41,14 @@ import { sessionSummary } from '../lib/strength'
 import { sugarLimitForDate } from '../lib/settings'
 import { cn } from '../lib/utils'
 import { IconChevron } from '../components/icons'
-import type { DayActivity, LiftSession } from '../lib/types'
-
 export function TodayPage() {
   const params = useParams()
   const today = todayISO()
   const date = isISODate(params.date) ? params.date : today
-  const { settings, setActiveDate, refresh, showToast } = useStore()
+  const { settings, foods, setActiveDate, refresh, showToast, lastBackupAt, markBackedUp, removeEntry, restoreFood, revision } = useStore()
+  const [combos, setCombos] = useState<MealCombo[]>([])
+  const [comboMeal, setComboMeal] = useState<Meal | null>(null)
+  const [comboName, setComboName] = useState('')
   const { entries, creatine, activity, setCreatine } = useDay(date)
   const sessions = useStrengthSessions(date)
   const rollup = rollupDay(entries)
@@ -39,6 +61,80 @@ export function TodayPage() {
     document.title = `${dayTitle(date)} · Plate`
     setActiveDate(date)
   }, [date, setActiveDate])
+
+  useEffect(() => {
+    let cancelled = false
+    getMealCombos()
+      .then((next) => {
+        if (!cancelled) setCombos(next)
+      })
+      .catch(() => {
+        if (!cancelled) setCombos([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [revision])
+
+  async function saveBackup() {
+    try {
+      const backup = await exportData()
+      const result = await deliverBackupFile(serializeBackup(backup), backupFilename(todayISO()), navigator)
+      if (result === 'cancelled') return
+      await markBackedUp()
+      showToast({ message: result === 'shared' ? 'Backup ready to save' : 'Backup downloaded' })
+    } catch (error) {
+      showToast({ message: error instanceof Error ? error.message : 'Could not back up.' })
+    }
+  }
+
+  async function logQuick(input: { label: string; calories: number; protein: number; saturatedFat: number; carbs: number; fiber: number }) {
+    const target = suggestMeal(new Date().getHours())
+    const entry = buildQuickEntry({ ...input, date, meal: target })
+    await putEntry(entry)
+    refresh()
+    showToast({
+      message: `Added ${entry.name} to ${mealLabel(target)}`,
+      undo: () => {
+        void removeEntry(entry.id)
+      },
+    })
+  }
+
+  async function logCombo(combo: MealCombo) {
+    const target = combo.meal ?? suggestMeal(new Date().getHours())
+    const result = comboEntries(combo, foods, { date, meal: target })
+    if (result.entries.length === 0) {
+      showToast({ message: result.missing.length ? `Missing ${result.missing.join(', ')}` : 'That combo has nothing to log.' })
+      return
+    }
+    const previousFoods = result.foods.map((food) => ({ ...food }))
+    await putEntries(result.entries)
+    await rememberPortions(result.entries)
+    refresh()
+    showToast({
+      message: `Logged ${combo.name} to ${mealLabel(target)}`,
+      undo: () => {
+        void deleteEntries(result.entries.map((entry) => entry.id)).then(async () => {
+          await Promise.all(previousFoods.map((food) => restoreFood(food)))
+          refresh()
+        })
+      },
+    })
+  }
+
+  async function saveMealCombo(mealId: Meal) {
+    const combo = comboFromEntries(comboName, rollup.byMeal[mealId].entries, foods, mealId)
+    if (!combo) {
+      showToast({ message: 'Log saved foods in this meal before making a combo.' })
+      return
+    }
+    await putMealCombo(combo)
+    setComboMeal(null)
+    setComboName('')
+    refresh()
+    showToast({ message: `Saved ${combo.name}` })
+  }
 
   async function pasteActivity() {
     try {
@@ -76,6 +172,7 @@ export function TodayPage() {
         <div className="min-w-0 text-center">
           <h1 className="font-display text-4xl leading-none tracking-tight">{dayTitle(date)}</h1>
           <p className="mt-1 text-sm text-muted">{formatFullDate(date)}</p>
+          {date === today ? <BackupStatusLine lastBackupAt={lastBackupAt} onSave={() => void saveBackup()} /> : null}
         </div>
         <Link to={dayPath(addDays(date, 1))} aria-label="Next day" className="grid size-12 place-items-center rounded-2xl border border-line bg-elev">
           <IconChevron direction="right" className="size-6" />
@@ -159,7 +256,27 @@ export function TodayPage() {
         />
       </div>
 
-      <ActivityCard activity={activity} onPaste={() => void pasteActivity()} />
+      <ActivityCard activity={activity} onPaste={() => void pasteActivity()} promptPaste={date === today && !activity} />
+      <section className="mt-3 rounded-3xl border border-line bg-elev px-4 py-4">
+        <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Quick add</h2>
+        <div className="mt-3">
+          <QuickAddForm onLog={(input) => void logQuick(input)} />
+        </div>
+        <div className="mt-5">
+          <ComboList
+            combos={combos}
+            foods={foods}
+            resolveMeal={() => suggestMeal(new Date().getHours())}
+            onLog={(combo) => void logCombo(combo)}
+            onSave={(combo) => {
+              void putMealCombo(combo).then(() => refresh())
+            }}
+            onDelete={(id) => {
+              void deleteMealCombo(id).then(() => refresh())
+            }}
+          />
+        </div>
+      </section>
       <WorkoutCard date={date} sessions={sessions} />
 
       <button
@@ -198,6 +315,11 @@ export function TodayPage() {
                   <span className="text-sm text-muted">{formatGrams(bucket.totals.protein)}g protein</span>
                 ) : null}
                 <div className="ml-auto flex items-center gap-1">
+                  {bucket.entries.length > 0 ? (
+                    <button type="button" className="inline-flex h-10 items-center px-2 text-sm font-semibold text-muted" onClick={() => setComboMeal(meal.id)}>
+                      Combo
+                    </button>
+                  ) : null}
                   <Link to={copyPath(date, meal.id)} className="inline-flex h-10 items-center px-2 text-sm font-semibold text-muted">
                     Copy
                   </Link>
@@ -206,6 +328,20 @@ export function TodayPage() {
                   </Link>
                 </div>
               </div>
+              {comboMeal === meal.id ? (
+                <form
+                  className="mt-2 flex gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void saveMealCombo(meal.id)
+                  }}
+                >
+                  <Input value={comboName} onChange={(event) => setComboName(event.target.value)} placeholder="Usual breakfast" aria-label="Combo name" />
+                  <button type="submit" className="min-h-12 shrink-0 rounded-2xl bg-ink px-3 text-sm font-semibold text-bg">
+                    Save
+                  </button>
+                </form>
+              ) : null}
               <ul>
                 {bucket.entries.map((entry) => (
                   <li key={entry.id}>
@@ -311,14 +447,16 @@ function calorieDetail(eaten: number, target: number | null, burned: number | nu
   return parts.join(' · ')
 }
 
-function ActivityCard({ activity, onPaste }: { activity: DayActivity | null; onPaste: () => void }) {
+function ActivityCard({ activity, onPaste, promptPaste = false }: { activity: DayActivity | null; onPaste: () => void; promptPaste?: boolean }) {
   return (
     <section className="mt-3 rounded-2xl border border-line bg-elev px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Activity</h2>
-        <button type="button" onClick={onPaste} className="min-h-10 text-sm font-semibold text-protein">
-          {activity ? 'Update' : 'Paste activity'}
-        </button>
+        {promptPaste ? null : (
+          <button type="button" onClick={onPaste} className="min-h-10 text-sm font-semibold text-protein">
+            {activity ? 'Update' : 'Paste activity'}
+          </button>
+        )}
       </div>
       {activity ? (
         <div className="mt-2 text-sm">
@@ -345,7 +483,14 @@ function ActivityCard({ activity, onPaste }: { activity: DayActivity | null; onP
           ) : null}
         </div>
       ) : (
-        <p className="mt-1 text-sm text-muted">Paste the update from the Apple Health shortcut. It stays on this phone.</p>
+        promptPaste ? (
+          <button type="button" onClick={onPaste} className="mt-2 min-h-14 w-full rounded-2xl bg-ink px-3 py-2 text-left text-bg">
+            <span className="block text-sm font-semibold">Paste today's activity</span>
+            <span className="mt-0.5 block text-xs text-bg/70">From the Apple Health shortcut. The clipboard is read only when you tap.</span>
+          </button>
+        ) : (
+          <p className="mt-1 text-sm text-muted">Paste the update from the Apple Health shortcut. It stays on this phone.</p>
+        )
       )}
     </section>
   )

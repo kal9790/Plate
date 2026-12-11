@@ -1,3 +1,4 @@
+import { isAbortError, throwIfAborted, withTimeout } from './abort'
 import { LookupError } from './errors'
 import { newId } from './ids'
 import { asNumber, tidyName } from './numbers'
@@ -133,7 +134,8 @@ export function usdaDataTypeLabel(name: string): string {
   return 'USDA'
 }
 
-export async function searchUsda(query: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<Food[]> {
+export async function searchUsda(query: string, apiKey: string, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<Food[]> {
+  throwIfAborted(signal)
   const key = `${apiKey}::${query.trim().toLowerCase()}`
   const cached = usdaCache.get(key)
   if (cached) return cached.map(cloneFood)
@@ -148,8 +150,9 @@ export async function searchUsda(query: string, apiKey: string, fetchImpl: typeo
 
   let response: Response
   try {
-    response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(12000) })
-  } catch {
+    response = await fetchImpl(url.toString(), { signal: withTimeout(signal, 12000) })
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw isAbortError(error) ? error : new DOMException('The operation was aborted.', 'AbortError')
     throw new LookupError('USDA did not respond. Check your connection.')
   }
   if (response.status === 429) {

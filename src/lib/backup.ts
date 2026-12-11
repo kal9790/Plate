@@ -16,6 +16,8 @@ import type {
   LiftTemplateExercise,
   LogEntry,
   LogUnit,
+  MealCombo,
+  MealComboItem,
   Nutrients,
   Settings,
   Workout,
@@ -38,15 +40,16 @@ export function parseBackup(raw: string): BackupFile {
   }
   if (!parsed || typeof parsed !== 'object') throw new Error("This file isn't a Plate backup.")
   const record = parsed as Record<string, unknown>
-  if (record.app !== 'plate' || (record.version !== 1 && record.version !== 2)) {
+  if (record.app !== 'plate' || (record.version !== 1 && record.version !== 2 && record.version !== 3)) {
     throw new Error("This file isn't a Plate backup.")
   }
   if (!Array.isArray(record.foods) || !Array.isArray(record.entries) || !Array.isArray(record.days)) {
     throw new Error('This backup is missing foods, entries, or days.')
   }
+  const version = record.version === 1 ? 1 : record.version === 2 ? 2 : 3
   return {
     app: 'plate',
-    version: record.version === 2 ? 2 : 1,
+    version,
     exportedAt: typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),
     foods: record.foods.map((food, index) => sanitizeFood(food, index)),
     entries: record.entries.map((entry, index) => sanitizeEntry(entry, index)),
@@ -59,6 +62,11 @@ export function parseBackup(raw: string): BackupFile {
     strengthSessions: Array.isArray(record.strengthSessions)
       ? record.strengthSessions.map((item, index) => sanitizeSession(item, index))
       : [],
+    mealCombos: Object.prototype.hasOwnProperty.call(record, 'mealCombos')
+      ? Array.isArray(record.mealCombos)
+        ? record.mealCombos.map((item, index) => sanitizeCombo(item, index))
+        : []
+      : undefined,
   }
 }
 
@@ -197,6 +205,31 @@ function sanitizeActivity(value: unknown, index: number): DayActivity {
     weightKg: optionalNumber(activity.weightKg),
     workouts,
     updatedAt: typeof activity.updatedAt === 'number' ? activity.updatedAt : Date.now(),
+  }
+}
+
+function sanitizeCombo(value: unknown, index: number): MealCombo {
+  const combo = expectRecord(value, `Combo ${index + 1} is not an object.`)
+  const now = Date.now()
+  const meal = combo.meal === 'breakfast' || combo.meal === 'lunch' || combo.meal === 'dinner' || combo.meal === 'snacks' ? combo.meal : null
+  return {
+    id: expectString(combo.id, `Combo ${index + 1} is missing an id.`),
+    name: expectString(combo.name, `Combo ${index + 1} is missing a name.`),
+    meal,
+    items: Array.isArray(combo.items) ? combo.items.map((item, itemIndex) => sanitizeComboItem(item, index, itemIndex)) : [],
+    createdAt: typeof combo.createdAt === 'number' ? combo.createdAt : now,
+    updatedAt: typeof combo.updatedAt === 'number' ? combo.updatedAt : now,
+  }
+}
+
+function sanitizeComboItem(value: unknown, comboIndex: number, index: number): MealComboItem {
+  const item = expectRecord(value, `Combo ${comboIndex + 1} item ${index + 1} is not an object.`)
+  const quantity = typeof item.quantity === 'number' && Number.isFinite(item.quantity) ? item.quantity : 0
+  return {
+    foodId: expectString(item.foodId, `Combo ${comboIndex + 1} item ${index + 1} is missing a food.`),
+    name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : 'Food',
+    quantity,
+    unit: item.unit === 'g' ? 'g' : 'serving',
   }
 }
 

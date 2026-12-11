@@ -1,9 +1,22 @@
 import { type DBSchema, type IDBPDatabase, openDB } from 'idb'
 import { parseBackup } from './backup'
 import { sanitizeSettings } from './backup'
+import { foodsWithRememberedPortions } from './foods'
 import { DEFAULT_SETTINGS } from './settings'
 import { builtinTemplates } from './strength'
-import type { BackupFile, DayActivity, DayNote, Food, LiftSession, LiftTemplate, LogEntry, Settings } from './types'
+import type {
+  BackupFile,
+  DayActivity,
+  DayNote,
+  Food,
+  LiftSession,
+  LiftTemplate,
+  LogEntry,
+  MealCombo,
+  PlateMeta,
+  SafetySnapshot,
+  Settings,
+} from './types'
 
 interface PlateSchema extends DBSchema {
   foods: {
@@ -37,10 +50,23 @@ interface PlateSchema extends DBSchema {
     value: LiftSession
     indexes: { 'by-date': string }
   }
+  combos: {
+    key: string
+    value: MealCombo
+  }
+  meta: {
+    key: string
+    value: PlateMeta
+  }
+  snapshots: {
+    key: string
+    value: SafetySnapshot
+  }
 }
 
 const DB_NAME = 'plate'
-const DB_VERSION = 3
+const DB_VERSION = 4
+const SNAPSHOT_ID = 'pre-import' as const
 
 let dbPromise: Promise<IDBPDatabase<PlateSchema>> | null = null
 
@@ -79,6 +105,9 @@ function database(): Promise<IDBPDatabase<PlateSchema>> {
           const sessions = db.createObjectStore('strengthSessions', { keyPath: 'id' })
           sessions.createIndex('by-date', 'date')
         }
+        if (!db.objectStoreNames.contains('combos')) db.createObjectStore('combos', { keyPath: 'id' })
+        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' })
+        if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id' })
       },
     }).catch((error: unknown) => {
       dbPromise = null
@@ -192,6 +221,11 @@ export async function getStrengthSessionsByDate(date: string): Promise<LiftSessi
   return sessions.sort((a, b) => a.createdAt - b.createdAt)
 }
 
+export async function getStrengthSessionsBetween(start: string, end: string): Promise<LiftSession[]> {
+  const range = IDBKeyRange.bound(start, end)
+  return (await database()).getAllFromIndex('strengthSessions', 'by-date', range)
+}
+
 export async function putStrengthSession(session: LiftSession): Promise<void> {
   await (await database()).put('strengthSessions', session)
 }
@@ -200,9 +234,53 @@ export async function deleteStrengthSession(id: string): Promise<void> {
   await (await database()).delete('strengthSessions', id)
 }
 
+export async function getMealCombos(): Promise<MealCombo[]> {
+  const combos = await (await database()).getAll('combos')
+  return combos.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export async function putMealCombo(combo: MealCombo): Promise<void> {
+  await (await database()).put('combos', combo)
+}
+
+export async function deleteMealCombo(id: string): Promise<void> {
+  await (await database()).delete('combos', id)
+}
+
+export async function getBackupMeta(): Promise<PlateMeta> {
+  const stored = await (await database()).get('meta', 'app')
+  if (!stored || typeof stored.lastBackupAt !== 'number') return { id: 'app', lastBackupAt: null }
+  return { id: 'app', lastBackupAt: stored.lastBackupAt }
+}
+
+export async function recordBackupTime(at = Date.now()): Promise<number> {
+  await (await database()).put('meta', { id: 'app', lastBackupAt: at })
+  return at
+}
+
+export async function getSafetySnapshot(): Promise<SafetySnapshot | undefined> {
+  return (await database()).get('snapshots', SNAPSHOT_ID)
+}
+
+export async function putSafetySnapshot(snapshot: SafetySnapshot): Promise<void> {
+  await (await database()).put('snapshots', snapshot)
+}
+
+export async function rememberPortions(entries: LogEntry[], now = Date.now()): Promise<void> {
+  const foods = await getAllFoods()
+  const updated = foodsWithRememberedPortions(foods, entries, now)
+  const previous = new Map(foods.map((food) => [food.id, food]))
+  const changed = updated.filter((food) => previous.get(food.id)?.lastUsedAt !== food.lastUsedAt)
+  if (changed.length === 0) return
+  const db = await database()
+  const tx = db.transaction('foods', 'readwrite')
+  await Promise.all(changed.map((food) => tx.store.put(food)))
+  await tx.done
+}
+
 export async function exportData(): Promise<BackupFile> {
   const db = await database()
-  const [foods, entries, settings, days, activity, strengthTemplates, strengthSessions] = await Promise.all([
+  const [foods, entries, settings, days, activity, strengthTemplates, strengthSessions, mealCombos] = await Promise.all([
     db.getAll('foods'),
     db.getAll('entries'),
     db.get('settings', 'app'),
@@ -210,10 +288,11 @@ export async function exportData(): Promise<BackupFile> {
     db.getAll('activity'),
     db.getAll('strengthTemplates'),
     db.getAll('strengthSessions'),
+    db.getAll('combos'),
   ])
   return {
     app: 'plate',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     foods,
     entries,
@@ -222,16 +301,18 @@ export async function exportData(): Promise<BackupFile> {
     activity,
     strengthTemplates,
     strengthSessions,
+    mealCombos,
   }
 }
 
-export async function importData(backup: BackupFile): Promise<void> {
+async function writeImportedBackup(backup: BackupFile): Promise<void> {
   const db = await database()
+  const replaceCombos = backup.mealCombos != null
   const tx = db.transaction(
-    ['foods', 'entries', 'settings', 'days', 'activity', 'strengthTemplates', 'strengthSessions'],
+    ['foods', 'entries', 'settings', 'days', 'activity', 'strengthTemplates', 'strengthSessions', 'combos'],
     'readwrite',
   )
-  await Promise.all([
+  const clears = [
     tx.objectStore('foods').clear(),
     tx.objectStore('entries').clear(),
     tx.objectStore('settings').clear(),
@@ -239,8 +320,10 @@ export async function importData(backup: BackupFile): Promise<void> {
     tx.objectStore('activity').clear(),
     tx.objectStore('strengthTemplates').clear(),
     tx.objectStore('strengthSessions').clear(),
-  ])
-  await Promise.all([
+  ]
+  if (replaceCombos) clears.push(tx.objectStore('combos').clear())
+  await Promise.all(clears)
+  const writes = [
     ...backup.foods.map((food) => tx.objectStore('foods').put(food)),
     ...backup.entries.map((entry) => tx.objectStore('entries').put(entry)),
     tx.objectStore('settings').put(backup.settings),
@@ -251,8 +334,23 @@ export async function importData(backup: BackupFile): Promise<void> {
       : (backup.strengthTemplates ?? [])
     ).map((item) => tx.objectStore('strengthTemplates').put(item)),
     ...(backup.strengthSessions ?? []).map((item) => tx.objectStore('strengthSessions').put(item)),
-  ])
+    ...(replaceCombos ? (backup.mealCombos ?? []).map((combo) => tx.objectStore('combos').put(combo)) : []),
+  ]
+  await Promise.all(writes)
   await tx.done
+}
+
+export async function importData(backup: BackupFile): Promise<void> {
+  const current = await exportData()
+  await putSafetySnapshot({ id: SNAPSHOT_ID, savedAt: Date.now(), backup: current })
+  await writeImportedBackup(backup)
+}
+
+export async function restoreSafetySnapshot(): Promise<SafetySnapshot | null> {
+  const snapshot = await getSafetySnapshot()
+  if (!snapshot) return null
+  await writeImportedBackup(snapshot.backup)
+  return snapshot
 }
 
 export async function importBackupText(raw: string): Promise<BackupFile> {
@@ -264,7 +362,7 @@ export async function importBackupText(raw: string): Promise<BackupFile> {
 export async function clearAll(): Promise<void> {
   const db = await database()
   const tx = db.transaction(
-    ['foods', 'entries', 'settings', 'days', 'activity', 'strengthTemplates', 'strengthSessions'],
+    ['foods', 'entries', 'settings', 'days', 'activity', 'strengthTemplates', 'strengthSessions', 'combos', 'snapshots'],
     'readwrite',
   )
   await Promise.all([
@@ -275,6 +373,8 @@ export async function clearAll(): Promise<void> {
     tx.objectStore('activity').clear(),
     tx.objectStore('strengthTemplates').clear(),
     tx.objectStore('strengthSessions').clear(),
+    tx.objectStore('combos').clear(),
+    tx.objectStore('snapshots').clear(),
   ])
   for (const template of builtinTemplates()) tx.objectStore('strengthTemplates').put(template)
   await tx.done

@@ -11,10 +11,11 @@ import { checkForAppUpdate } from '../lib/pwaUpdate'
 import { parseBackup, serializeBackup } from '../lib/backup'
 import { exportData, putActivity } from '../lib/db'
 import { todayISO } from '../lib/dates'
+import { backupFilename, deliverBackupFile, downloadBlob } from '../lib/shareBackup'
 import type { Settings } from '../lib/types'
 
 export function SettingsPage() {
-  const { settings, saveSettings, replaceAll, wipe, showToast, refresh } = useStore()
+  const { settings, saveSettings, replaceAll, wipe, showToast, refresh, markBackedUp, safetySnapshotAt, restoreSafetyCopy, lastBackupAt } = useStore()
   const [draft, setDraft] = useState(settings)
   const [error, setError] = useState<string | null>(null)
   const [pendingImport, setPendingImport] = useState<string | null>(null)
@@ -107,7 +108,7 @@ export function SettingsPage() {
       setPendingImport(text)
       const workouts = backup.strengthSessions?.length ?? 0
       setImportPreview(
-        `${backup.foods.length} foods, ${backup.entries.length} log entries, and ${workouts} workout${workouts === 1 ? '' : 's'}. This replaces everything on this phone.`,
+        `${backup.foods.length} foods, ${backup.entries.length} log entries, and ${workouts} workout${workouts === 1 ? '' : 's'}. This replaces everything on this phone. Plate keeps a safety copy of what is here now, so you can restore it in one tap.`,
       )
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not read that backup.')
@@ -123,16 +124,19 @@ export function SettingsPage() {
     showToast({ message: 'Backup imported' })
   }
 
+  async function shareBackup() {
+    const backup = await exportData()
+    const result = await deliverBackupFile(serializeBackup(backup), backupFilename(todayISO()), navigator)
+    if (result === 'cancelled') return
+    await markBackedUp()
+    showToast({ message: result === 'shared' ? 'Backup ready to save' : 'Backup downloaded' })
+  }
+
   async function download() {
     const backup = await exportData()
     const json = serializeBackup(backup)
-    const blob = new Blob([json], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `plate-backup-${todayISO()}.json`
-    link.click()
-    URL.revokeObjectURL(url)
+    downloadBlob(new Blob([json], { type: 'application/json' }), backupFilename(todayISO()))
+    await markBackedUp()
   }
 
   async function copyJson() {
@@ -140,9 +144,20 @@ export function SettingsPage() {
     const json = serializeBackup(backup)
     try {
       await navigator.clipboard.writeText(json)
+      await markBackedUp()
       showToast({ message: 'Backup copied' })
     } catch {
+      await markBackedUp()
       setExportText(json)
+    }
+  }
+
+  async function restoreSnapshot() {
+    try {
+      await restoreSafetyCopy()
+      showToast({ message: 'Restored the copy from before the last import' })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not restore that copy.')
     }
   }
 
@@ -195,13 +210,13 @@ export function SettingsPage() {
           className="mt-1"
           value={draft.usdaApiKey}
           onChange={(event) => setDraft((current) => ({ ...current, usdaApiKey: event.target.value }))}
-          placeholder="DEMO_KEY is used if this is empty"
+          placeholder="Blank uses a build-time key, then DEMO_KEY"
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
         />
         <p className="text-xs text-muted">
-          The shared demo key is heavily rate-limited. A free personal key from fdc.nal.usda.gov is more reliable. It is included in backups.
+          The shared demo key is heavily rate-limited. A free personal key from fdc.nal.usda.gov is more reliable and stays on this phone. A build can also set VITE_USDA_API_KEY; the key in this box wins, and neither is committed to the repo. It is included in backups.
         </p>
       </Section>
 
@@ -243,7 +258,12 @@ export function SettingsPage() {
       </Button>
 
       <Section title="Backup">
-        <p className="text-sm text-muted">Export JSON before you switch phones. iOS can clear website data that has not been opened in a while.</p>
+        <p className="text-sm text-muted">
+          {lastBackupAt == null ? 'Never backed up.' : 'Export JSON before you switch phones.'} iOS can clear website data that has not been opened in a while.
+        </p>
+        <Button className="w-full" onClick={() => void shareBackup()}>
+          Save to Files / iCloud
+        </Button>
         <Button variant="secondary" className="w-full" onClick={() => void download()}>
           Download backup
         </Button>
@@ -263,6 +283,14 @@ export function SettingsPage() {
             }}
           />
         </label>
+        {safetySnapshotAt != null ? (
+          <Button variant="secondary" className="w-full" onClick={() => void restoreSnapshot()}>
+            Restore pre-import copy
+          </Button>
+        ) : null}
+        {safetySnapshotAt != null ? (
+          <p className="text-xs text-muted">Saved on this phone {new Date(safetySnapshotAt).toLocaleString()} before the last import replaced your data.</p>
+        ) : null}
       </Section>
 
       <Section title="Home screen">
@@ -318,7 +346,7 @@ export function SettingsPage() {
       <ConfirmDialog
         open={confirmWipe}
         title="Delete everything?"
-        body="Foods, log entries, targets, and the creatine checkmarks on this phone will be removed."
+        body="Foods, log entries, combos, workouts, activity, and targets on this phone will be removed. The pre-import safety copy goes with them."
         confirmLabel="Delete"
         tone="danger"
         onClose={() => setConfirmWipe(false)}

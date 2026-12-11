@@ -1,3 +1,4 @@
+import { isAbortError, throwIfAborted, withTimeout } from './abort'
 import { LookupError } from './errors'
 import { newId } from './ids'
 import { asNumber, asText, tidyName } from './numbers'
@@ -112,19 +113,22 @@ export function foodsFromOffSearch(payload: unknown): Food[] {
   return foods
 }
 
-export async function searchOpenFoodFacts(query: string, fetchImpl: typeof fetch = fetch): Promise<Food[]> {
+export async function searchOpenFoodFacts(query: string, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<Food[]> {
+  throwIfAborted(signal)
   const key = query.trim().toLowerCase()
   const cached = offCache.get(key)
   if (cached) return cached.map(cloneFood)
   let lastError: LookupError | null = null
   for (const host of SEARCH_HOSTS) {
+    throwIfAborted(signal)
     try {
-      const foods = await searchHost(host, query, fetchImpl)
+      const foods = await searchHost(host, query, fetchImpl, signal)
       if (foods.length > 0 || host === SEARCH_HOSTS.at(-1)) {
         remember(offCache, key, foods)
         return foods.map(cloneFood)
       }
     } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw isAbortError(error) ? error : new DOMException('The operation was aborted.', 'AbortError')
       lastError = error instanceof LookupError ? error : new LookupError('Open Food Facts did not respond.')
     }
   }
@@ -132,7 +136,7 @@ export async function searchOpenFoodFacts(query: string, fetchImpl: typeof fetch
   return []
 }
 
-async function searchHost(host: string, query: string, fetchImpl: typeof fetch): Promise<Food[]> {
+async function searchHost(host: string, query: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<Food[]> {
   const url = new URL(`https://${host}/cgi/search.pl`)
   url.searchParams.set('search_terms', query)
   url.searchParams.set('search_simple', '1')
@@ -142,8 +146,9 @@ async function searchHost(host: string, query: string, fetchImpl: typeof fetch):
   url.searchParams.set('fields', SEARCH_FIELDS)
   let response: Response
   try {
-    response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(12000) })
-  } catch {
+    response = await fetchImpl(url.toString(), { signal: withTimeout(signal, 12000) })
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw isAbortError(error) ? error : new DOMException('The operation was aborted.', 'AbortError')
     throw new LookupError('Open Food Facts did not respond. Check your connection.')
   }
   if (!response.ok) {

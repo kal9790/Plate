@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { ColumnChart } from '../components/ColumnChart'
 import { PageHeader } from '../components/PageHeader'
 import { useStore } from '../context/store'
 import { getStrengthSessions } from '../lib/db'
 import { formatShortDate, todayISO } from '../lib/dates'
 import { formatNumber } from '../lib/format'
 import { workoutPath } from '../lib/routes'
-import { exerciseHistory, type ExerciseHistoryPoint } from '../lib/strength'
+import { deloadSuggestion, exerciseHistory, type ExerciseHistoryPoint } from '../lib/strength'
 import type { LiftSet } from '../lib/types'
 
 export function ExerciseHistoryPage() {
@@ -35,6 +36,11 @@ export function ExerciseHistoryPage() {
   }, [name, ready])
 
   const peak = Math.max(...(points ?? []).map((point) => point.best?.e1rm ?? 0), 1)
+  const chart = [...(points ?? [])].reverse().map((point) => ({
+    date: point.date,
+    value: Math.round(point.best?.e1rm ?? point.best?.weightLb ?? 0),
+  }))
+  const stall = points ? deloadSuggestion(points) : null
 
   return (
     <div>
@@ -42,6 +48,19 @@ export function ExerciseHistoryPage() {
       <div className="mt-4 px-4">
         {points == null ? <p className="text-sm text-muted">Loading history…</p> : null}
         {points?.length === 0 ? <p className="text-sm text-muted">No sets logged for this exercise yet.</p> : null}
+        {chart.length > 0 ? (
+          <section className="mb-4 rounded-3xl border border-line bg-elev px-4 py-4">
+            <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Estimated 1RM</h2>
+            <div className="mt-3">
+              <ColumnChart points={chart} tone="protein" unitLabel="lb e1RM" dense={chart.length > 10} axis={chart.length > 7 ? 'ends' : 'weekday'} />
+            </div>
+            {stall ? (
+              <p className="mt-3 text-sm font-semibold text-sat">
+                No new best in {stall.sessions} sessions. A deload near {stall.toLb % 1 === 0 ? stall.toLb : stall.toLb.toFixed(1)} lb can help.
+              </p>
+            ) : null}
+          </section>
+        ) : null}
         <ul className="grid gap-3">
           {(points ?? []).map((point) => (
             <li key={`${point.sessionId}-${point.date}`}>

@@ -70,7 +70,7 @@ export function TemplatesPage() {
   if (!params.id) {
     return (
       <div>
-        <PageHeader title="Templates" backTo={workoutPath(todayISO())} backLabel="Workout" subtitle="Push, Pull, and Legs start here. Edits apply the next time you start one." />
+        <PageHeader title="Templates" backTo={workoutPath(todayISO())} backLabel="Workout" subtitle="Push, Pull, and Legs are built in. Add your own, then edit or delete any of them. Changes apply the next time you start one." />
         <div className="mt-4 grid gap-3 px-4">
           {!loaded ? <p className="text-sm text-muted">Loading templates…</p> : null}
           {templates.map((template) => (

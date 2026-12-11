@@ -46,8 +46,9 @@ export function FoodFormPage() {
   const params = useParams()
   const [search] = useSearchParams()
   const navigate = useNavigate()
-  const { foods, persistFood, removeFood, showToast } = useStore()
-  const existing = params.id ? foods.find((food) => food.id === params.id) : undefined
+  const { foods, stagedFood, persistFood, removeFood, showToast } = useStore()
+  const stored = params.id ? foods.find((food) => food.id === params.id) : undefined
+  const existing = stored ?? (params.id && stagedFood?.id === params.id ? stagedFood : undefined)
   const date = isISODate(params.date) ? params.date : null
   const meal = isMeal(params.meal) ? params.meal : null
   const [draftId] = useState(() => existing?.id ?? newId())
@@ -190,7 +191,7 @@ export function FoodFormPage() {
       <Button className="mt-5 w-full" size="lg" disabled={saving} onClick={() => void save()}>
         Save food
       </Button>
-      {existing ? (
+      {stored ? (
         <Button variant="danger" className="mt-2 w-full" onClick={() => setConfirmDelete(true)}>
           Delete food
         </Button>

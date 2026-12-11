@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { PageHeader } from '../components/PageHeader'
 import { useStore } from '../context/store'
-import { getEntriesBetween, putEntries, deleteEntries } from '../lib/db'
+import { getEntriesBetween, putEntries, deleteEntries, rememberPortions } from '../lib/db'
 import { addDays, formatFullDate, isISODate, todayISO } from '../lib/dates'
 import { formatGrams, formatKcal } from '../lib/format'
 import { cloneEntriesForMeal } from '../lib/foods'
@@ -46,6 +46,7 @@ export function CopyPage() {
   async function copy(entries: LogEntry[]) {
     const clones = cloneEntriesForMeal(entries, date, meal)
     await putEntries(clones)
+    await rememberPortions(clones)
     refresh()
     showToast({
       message: `Copied ${clones.length} to ${mealLabel(meal)}`,

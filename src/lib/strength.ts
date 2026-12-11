@@ -194,6 +194,81 @@ export type ExerciseHistoryPoint = {
   best: BestSet | null
 }
 
+export function copySessionOntoDate(source: LiftSession, date: string, now = Date.now()): LiftSession {
+  return {
+    id: newId(),
+    date,
+    templateId: source.templateId,
+    name: source.name,
+    notes: '',
+    exercises: source.exercises.map((exercise) => ({
+      ...exercise,
+      id: newId(),
+      sets: exercise.sets.map((set) => ({
+        id: newId(),
+        weightLb: set.weightLb,
+        reps: set.reps,
+        done: false,
+      })),
+    })),
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+export function latestCopyableSession(sessions: LiftSession[], date: string): LiftSession | null {
+  const sorted = [...sessions].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
+  return sorted.find((session) => session.date < date) ?? sorted.find((session) => session.date === date) ?? null
+}
+
+export type RecordMarks = { weight: boolean; e1rm: boolean }
+
+export function recordMarks(history: LiftSession[], name: string, sets: LiftSet[], sessionId: string): RecordMarks {
+  const prior = exerciseHistory(
+    history.filter((session) => session.id !== sessionId),
+    name,
+  )
+  let bestWeight = 0
+  let bestE1 = 0
+  let anyWeight = false
+  let anyE1 = false
+  for (const point of prior) {
+    if (point.best && point.best.weightLb > 0) {
+      anyWeight = true
+      bestWeight = Math.max(bestWeight, point.best.weightLb)
+    }
+    if (point.best?.e1rm != null) {
+      anyE1 = true
+      bestE1 = Math.max(bestE1, point.best.e1rm)
+    }
+  }
+  const current = bestSet(sets)
+  if (!current || current.weightLb <= 0) return { weight: false, e1rm: false }
+  return {
+    weight: anyWeight && current.weightLb > bestWeight + 0.01,
+    e1rm: current.e1rm != null && anyE1 && current.e1rm > bestE1 + 0.05,
+  }
+}
+
+export type DeloadSuggestion = { fromLb: number; toLb: number; sessions: number }
+
+/** Last three logged bests did not improve. Suggest about 10% less, stepped to 2.5 lb. */
+export function deloadSuggestion(points: ExerciseHistoryPoint[]): DeloadSuggestion | null {
+  const chronological = [...points]
+    .filter((point) => point.best != null && point.best.weightLb > 0 && point.best.e1rm != null)
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const recent = chronological.slice(-3)
+  if (recent.length < 3) return null
+  const values = recent.map((point) => point.best?.e1rm ?? 0)
+  const improved = values[1]! > values[0]! + 0.25 || values[2]! > Math.max(values[0]!, values[1]!) + 0.25
+  if (improved) return null
+  const fromLb = recent[2]?.best?.weightLb ?? 0
+  if (fromLb <= 0) return null
+  let toLb = Math.round((fromLb * 0.9) / 2.5) * 2.5
+  if (toLb >= fromLb) toLb = Math.max(2.5, fromLb - 5)
+  return { fromLb, toLb: Math.max(2.5, toLb), sessions: 3 }
+}
+
 export function exerciseHistory(sessions: LiftSession[], name: string): ExerciseHistoryPoint[] {
   const key = exerciseKey(name)
   const points: ExerciseHistoryPoint[] = []

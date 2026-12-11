@@ -6,12 +6,16 @@ import {
   deleteFood,
   exportData,
   getAllFoods,
+  getBackupMeta,
+  getSafetySnapshot,
   getSettings,
   importData,
   putEntry,
   putFood,
   putSettings,
+  recordBackupTime,
   requestPersistentStorage,
+  restoreSafetySnapshot,
 } from '../lib/db'
 import { todayISO } from '../lib/dates'
 import type { BackupFile, Food, LogEntry, LogUnit, Meal, Settings } from '../lib/types'
@@ -50,6 +54,12 @@ type StoreValue = {
   wipe: () => Promise<void>
   downloadBackup: () => Promise<BackupFile>
   refresh: () => void
+  lastBackupAt: number | null
+  safetySnapshotAt: number | null
+  stagedFood: Food | null
+  stageFood: (food: Food) => void
+  markBackedUp: () => Promise<void>
+  restoreSafetyCopy: () => Promise<void>
 }
 
 const StoreContext = createContext<StoreValue | null>(null)
@@ -62,13 +72,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [revision, setRevision] = useState(0)
   const [activeDate, setActiveDate] = useState(() => todayISO())
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false)
+  const [lastBackupAt, setLastBackupAt] = useState<number | null>(null)
+  const [safetySnapshotAt, setSafetySnapshotAt] = useState<number | null>(null)
+  const [stagedFood, setStagedFood] = useState<Food | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const toastTimer = useRef<number | null>(null)
 
   const reload = useCallback(async () => {
-    const [nextFoods, nextSettings] = await Promise.all([getAllFoods(), getSettings()])
+    const [nextFoods, nextSettings, meta, snapshot] = await Promise.all([
+      getAllFoods(),
+      getSettings(),
+      getBackupMeta(),
+      getSafetySnapshot(),
+    ])
     setFoods(nextFoods)
     setSettings(nextSettings)
+    setLastBackupAt(meta.lastBackupAt)
+    setSafetySnapshotAt(snapshot?.savedAt ?? null)
   }, [])
 
   useEffect(() => {
@@ -186,6 +206,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const downloadBackup = useCallback(async () => exportData(), [])
 
+  const stageFood = useCallback((food: Food) => {
+    setStagedFood(food)
+  }, [])
+
+  const markBackedUp = useCallback(async () => {
+    const at = await recordBackupTime()
+    setLastBackupAt(at)
+  }, [])
+
+  const restoreSafetyCopy = useCallback(async () => {
+    const snapshot = await restoreSafetySnapshot()
+    if (!snapshot) throw new Error('There is no safety copy to restore.')
+    await reload()
+    bump()
+  }, [bump, reload])
+
   const value = useMemo<StoreValue | null>(() => {
     if (!settings) return null
     return {
@@ -210,6 +246,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       wipe,
       downloadBackup,
       refresh: bump,
+      lastBackupAt,
+      safetySnapshotAt,
+      stagedFood,
+      stageFood,
+      markBackedUp,
+      restoreSafetyCopy,
     }
   }, [
     ready,
@@ -232,6 +274,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     wipe,
     downloadBackup,
     bump,
+    lastBackupAt,
+    safetySnapshotAt,
+    stagedFood,
+    stageFood,
+    markBackedUp,
+    restoreSafetyCopy,
   ])
 
   if (error) {

@@ -7,7 +7,7 @@ import { useStore } from '../context/store'
 import { resolveBarcode } from '../lib/barcode'
 import { cameraErrorMessage } from '../lib/cameraError'
 import { isISODate } from '../lib/dates'
-import { findSavedMatch } from '../lib/foods'
+import { foodOpenPlan } from '../lib/foods'
 import { isMeal } from '../lib/meals'
 import { addPath, dayPath, foodPath, newFoodPath } from '../lib/routes'
 import type { ScannerControls } from '../lib/scanner'
@@ -16,7 +16,7 @@ import { cn } from '../lib/utils'
 export function ScanPage() {
   const params = useParams()
   const navigate = useNavigate()
-  const { foods, activeDate, persistFood } = useStore()
+  const { foods, activeDate, stageFood } = useStore()
   const date = isISODate(params.date) ? params.date : activeDate
   const meal = isMeal(params.meal) ? params.meal : 'breakfast'
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -108,10 +108,9 @@ export function ScanPage() {
         looking.current = false
         return
       }
-      const existing = findSavedMatch(foods, hit.food)
-      const food = existing ?? hit.food
-      if (!existing) await persistFood(food)
-      navigate(foodPath(food.id, date, meal))
+      const plan = foodOpenPlan(foods, hit.food)
+      if (!plan.saved) stageFood(plan.food)
+      navigate(foodPath(plan.food.id, date, meal))
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Lookup failed.')
       setBusy(false)

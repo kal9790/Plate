@@ -201,26 +201,18 @@ export function AddPage() {
 
       {query.trim() === '' ? (
         <div className="mt-6">
-          <section className="rounded-3xl border border-line bg-elev px-4 py-4">
-            <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Quick add</h2>
-            <div className="mt-3">
-              <QuickAddForm onLog={(input) => void logQuick(input)} />
-            </div>
-          </section>
-          <div className="mt-5">
-            <ComboList
-              combos={combos}
-              foods={foods}
-              resolveMeal={() => meal}
-              onLog={(combo) => void logCombo(combo)}
-              onSave={(combo) => {
-                void putMealCombo(combo).then(() => refresh())
-              }}
-              onDelete={(id) => {
-                void deleteMealCombo(id).then(() => refresh())
-              }}
-            />
-          </div>
+          <ComboList
+            combos={combos}
+            foods={foods}
+            resolveMeal={() => meal}
+            onLog={(combo) => void logCombo(combo)}
+            onSave={(combo) => {
+              void putMealCombo(combo).then(() => refresh())
+            }}
+            onDelete={(id) => {
+              void deleteMealCombo(id).then(() => refresh())
+            }}
+          />
           {favorites.length === 0 && recent.length === 0 ? (
             <p className="mt-4 text-sm text-muted">
               Search for a food, or scan a barcode. A food is saved on this phone when you log it or favorite it.
@@ -228,6 +220,12 @@ export function AddPage() {
           ) : null}
           <FoodGroup title="Favorites" foods={favorites} onOpen={(food) => navigate(foodPath(food.id, date, meal))} onQuick={(food) => void quickAdd(food)} />
           <FoodGroup title="Recent" foods={recent} onOpen={(food) => navigate(foodPath(food.id, date, meal))} onQuick={(food) => void quickAdd(food)} />
+          <section className="mt-5 rounded-3xl border border-line bg-elev px-4 py-4">
+            <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Quick add</h2>
+            <div className="mt-3">
+              <QuickAddForm onLog={(input) => void logQuick(input)} />
+            </div>
+          </section>
         </div>
       ) : (
         <div className="mt-6">

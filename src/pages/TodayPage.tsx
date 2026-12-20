@@ -257,26 +257,6 @@ export function TodayPage() {
       </div>
 
       <ActivityCard activity={activity} onPaste={() => void pasteActivity()} promptPaste={date === today && !activity} />
-      <section className="mt-3 rounded-3xl border border-line bg-elev px-4 py-4">
-        <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Quick add</h2>
-        <div className="mt-3">
-          <QuickAddForm onLog={(input) => void logQuick(input)} />
-        </div>
-        <div className="mt-5">
-          <ComboList
-            combos={combos}
-            foods={foods}
-            resolveMeal={() => suggestMeal(new Date().getHours())}
-            onLog={(combo) => void logCombo(combo)}
-            onSave={(combo) => {
-              void putMealCombo(combo).then(() => refresh())
-            }}
-            onDelete={(id) => {
-              void deleteMealCombo(id).then(() => refresh())
-            }}
-          />
-        </div>
-      </section>
       <WorkoutCard date={date} sessions={sessions} />
 
       <button
@@ -364,6 +344,27 @@ export function TodayPage() {
           )
         })}
       </div>
+
+      <section className="mt-3 rounded-3xl border border-line bg-elev px-4 py-4">
+        <h2 className="text-xs font-semibold tracking-[0.14em] text-muted uppercase">Quick add</h2>
+        <div className="mt-3">
+          <QuickAddForm onLog={(input) => void logQuick(input)} />
+        </div>
+        <div className="mt-5">
+          <ComboList
+            combos={combos}
+            foods={foods}
+            resolveMeal={() => suggestMeal(new Date().getHours())}
+            onLog={(combo) => void logCombo(combo)}
+            onSave={(combo) => {
+              void putMealCombo(combo).then(() => refresh())
+            }}
+            onDelete={(id) => {
+              void deleteMealCombo(id).then(() => refresh())
+            }}
+          />
+        </div>
+      </section>
     </div>
   )
 }
